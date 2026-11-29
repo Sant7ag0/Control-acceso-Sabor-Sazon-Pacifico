@@ -74,6 +74,26 @@
   .btn.salida:hover:not(:disabled) { background: #ffb37e; }
   .emp.dentro { border-color: rgba(248,183,57,.55); }
   .reg { color: var(--ok); font-size: 14px; font-weight: 500; }
+  .btn.fuera { background: #3b3220; color: var(--gold); border: 1px dashed var(--gold-d); }
+  .btn.fuera:hover:not(:disabled) { background: #4a3e24; }
+  .pill { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; vertical-align: 1px; }
+  .pill.pend { background: rgba(248,183,57,.18); color: var(--gold); border: 1px solid rgba(248,183,57,.5); }
+  .pill.rech { background: rgba(255,122,107,.15); color: var(--bad); border: 1px solid rgba(255,122,107,.5); }
+  .otra { background: none; border: 0; color: var(--muted); font: 500 13px 'Fira Sans', sans-serif; text-decoration: underline; cursor: pointer; align-self: center; padding: 0; }
+  .otra:hover { color: var(--text); }
+
+  dialog { margin: auto; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); color: var(--text); padding: 0; width: min(92vw, 420px); }
+  dialog::backdrop { background: rgba(5,8,14,.7); }
+  dialog form { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+  dialog h3 { color: var(--gold); font-size: 20px; }
+  dialog p { color: var(--muted); font-size: 14px; line-height: 1.4; }
+  dialog label { display: flex; flex-direction: column; gap: 6px; font-weight: 500; font-size: 14px; }
+  dialog input, dialog textarea { font: 400 16px 'Fira Sans', sans-serif; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  dialog textarea { min-height: 80px; resize: vertical; }
+  dialog input:focus, dialog textarea:focus { outline: 2px solid var(--gold-d); border-color: transparent; }
+  .acciones { display: flex; gap: 10px; justify-content: flex-end; }
+  .btn.sec { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .foot a { color: var(--muted); font-size: 13px; }
 
   .reserva { margin: 28px auto 0; max-width: 620px; border: 2px solid var(--gold-d); border-radius: 16px; padding: 18px 20px; text-align: center; color: var(--muted); font-size: 14px; }
   .reserva b { color: var(--gold); display: block; font-size: 18px; margin-bottom: 4px; }
@@ -148,7 +168,7 @@
 <main>
   <div class="wrap">
     <h2>Equipo de hoy</h2>
-    <p class="sub">Marca tu entrada al llegar y tu salida al terminar (se activa 1 hora antes del final de tu turno). Debes estar a menos de <span id="radio">50</span> m del restaurante.</p>
+    <p class="sub">Marca tu entrada al llegar y tu salida al terminar (se activa 1 hora antes del final de tu turno). Si estás a más de <span id="radio">50</span> m del restaurante o se te olvidó fichar, envía una solicitud: la revisará el encargado.</p>
     <div class="grid" id="lista"></div>
     <div class="reserva"><b>Los días sin registro quedan como «Descanso»</b>El registro se guarda automáticamente en la hoja de Excel del restaurante.</div>
   </div>
@@ -157,7 +177,7 @@
 <footer>
   <div class="wrap foot">
     <svg width="150" height="150"><use href="#palma"/></svg>
-    <div class="mid"><b>Sabor y Sazón Pacífico</b>El sabor de la Costa Pacífica en tu mesa</div>
+    <div class="mid"><b>Sabor y Sazón Pacífico</b>El sabor de la Costa Pacífica en tu mesa<br><a href="encargado.html">Panel del encargado</a></div>
     <div style="display:flex;align-items:flex-end;gap:4px">
       <svg width="70" height="78"><use href="#tambor"/></svg>
       <svg width="130" height="140"><use href="#palma"/></svg>
@@ -166,6 +186,23 @@
 </footer>
 
 <div id="toast"></div>
+
+<dialog id="dlg">
+  <form id="frm" method="dialog">
+    <h3 id="dlgTit">Solicitud de fichaje</h3>
+    <p id="dlgTxt"></p>
+    <label>Hora real
+      <input type="time" id="dlgHora" required>
+    </label>
+    <label>Motivo
+      <textarea id="dlgMotivo" maxlength="200" placeholder="Ej.: Olvidé fichar al cerrar cocina" required></textarea>
+    </label>
+    <div class="acciones">
+      <button type="button" class="btn sec" id="dlgCancelar">Cancelar</button>
+      <button type="submit" class="btn" id="dlgEnviar">Enviar solicitud</button>
+    </div>
+  </form>
+</dialog>
 
 <script src="config.js"></script>
 <script>
@@ -217,30 +254,51 @@ async function cargar() {
   render();
 }
 
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ¿La posición cuenta como dentro del local? Misma regla que el servidor (que es quien decide).
+function dentroDe(p) {
+  if (!p || !info || !info.configurado) return false;
+  const acc = Number(p.acc ?? p.accuracy) || 0;
+  if (acc > (info.precisionMax || 100)) return false;
+  return distancia(p.lat, p.lng, info.lat, info.lng) - Math.min(acc, info.margenGps ?? 50) <= info.radio;
+}
+
+const etiqueta = est =>
+  est === 'PENDIENTE_APROBACION' ? '<span class="pill pend">Pendiente de validar</span>'
+  : est === 'AUTO_CERRADO' ? '<span class="pill pend">Cierre automático</span>'
+  : est === 'RECHAZADO' ? '<span class="pill rech">Rechazado</span>' : '';
+
 function render() {
   if (!info) return;
-  const fuera = pos && info.configurado && distancia(pos.lat, pos.lng, info.lat, info.lng) > info.radio;
-  const boton = (e, tipo, texto) =>
-    `<button class="btn ${tipo}" data-id="${e.id}" data-tipo="${tipo}" ${(enviando || fuera) ? 'disabled' : ''}>${fuera ? 'Fuera de rango' : texto}</button>`;
+  const fuera = !!pos && !dentroDe(pos);
+  const boton = (e, tipo, texto) => fuera
+    ? `<button class="btn fuera" data-id="${e.id}" data-tipo="${tipo}" ${enviando ? 'disabled' : ''}>Fuera del local · Solicitar ${tipo}</button>`
+    : `<button class="btn ${tipo}" data-id="${e.id}" data-tipo="${tipo}" ${enviando ? 'disabled' : ''}>${texto}</button>`;
+  const otra = (e, tipo) => fuera ? '' :
+    `<button class="otra" data-id="${e.id}" data-tipo="${tipo}" data-otra="1">¿Se te olvidó fichar? Fichar con otra hora</button>`;
   $('lista').innerHTML = info.empleados.map(e => {
     let accion;
     if (e.salida) accion = '<button class="btn done" disabled>✓ Jornada completa</button>';
-    else if (!e.entrada) accion = boton(e, 'entrada', 'Marcar entrada');
-    else if (e.puedeSalir) accion = boton(e, 'salida', 'Marcar salida');
-    else accion = `<button class="btn" disabled>Salida desde las ${e.salidaDesde}</button>`;
+    else if (!e.entrada) accion = boton(e, 'entrada', 'Marcar entrada') + otra(e, 'entrada');
+    else if (e.puedeSalir) accion = boton(e, 'salida', 'Marcar salida') + otra(e, 'salida');
+    else if (e.puedeSolicitarSalida) accion = `<button class="btn" disabled>Salida desde las ${esc(e.salidaDesde)}</button>` + `<button class="otra" data-id="${e.id}" data-tipo="salida" data-otra="1">¿Ya te vas? Solicitar salida</button>`;
+    else accion = `<button class="btn" disabled>Salida desde las ${esc(e.salidaDesde)}</button>`;
     const reg = e.entrada
-      ? `<div class="reg">✓ Entrada ${e.entrada}${e.salida ? ' · Salida ' + e.salida : ''}</div>` : '';
+      ? `<div class="reg">✓ Entrada ${esc(e.entrada)}${etiqueta(e.estadoEntrada)}${e.salida ? ' · Salida ' + esc(e.salida) + etiqueta(e.estadoSalida) : ''}${!e.salida && e.estadoSalida === 'RECHAZADO' ? ' · Salida' + etiqueta('RECHAZADO') : ''}</div>` : '';
     return `
     <div class="emp ${e.salida ? 'done' : e.entrada ? 'dentro' : ''}">
-      <div class="who"><div class="av">${iniciales(e.nombre)}</div>
-        <div><div class="nm">${e.nombre}</div>
-        <div class="turno ${e.programado ? '' : 'rest'}">Hoy: ${e.turnoHoy}</div></div></div>
+      <div class="who"><div class="av">${esc(iniciales(e.nombre))}</div>
+        <div><div class="nm">${esc(e.nombre)}</div>
+        <div class="turno ${e.programado ? '' : 'rest'}">Hoy: ${esc(e.turnoHoy)}</div></div></div>
       ${reg}${accion}
     </div>`;
   }).join('');
 }
 $('lista').addEventListener('click', ev => {
-  const b = ev.target.closest('button[data-id]'); if (b) marcar(Number(b.dataset.id), b, b.dataset.tipo || 'entrada');
+  const b = ev.target.closest('button[data-id]'); if (!b) return;
+  if (b.dataset.otra) abrirSolicitud(Number(b.dataset.id), b.dataset.tipo, null, 'Indica la hora real a la que entraste o saliste y el motivo. El encargado lo revisará.');
+  else marcar(Number(b.dataset.id), b, b.dataset.tipo || 'entrada');
 });
 
 // ----- GPS -----
@@ -272,34 +330,90 @@ function ubicacionActual() {
 }
 
 // ----- Marcar -----
+function horaActualHHMM() {
+  return new Date().toLocaleTimeString('es-ES', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+async function enviar(datos) {
+  if (DEMO) {
+    const emp = info.empleados.find(e => e.id === datos.id);
+    const pendiente = !!datos.motivo;
+    const hora = datos.hora || horaActualHHMM();
+    const est = pendiente ? 'PENDIENTE_APROBACION' : 'CONFIRMADO';
+    if (!pendiente && !dentroDe(datos)) return { ok: false, requiereSolicitud: true, error: 'Estás fuera del local. Puedes enviar una solicitud.' };
+    if (datos.tipo === 'salida') { emp.salida = hora; emp.estadoSalida = est; }
+    else { emp.entrada = hora; emp.estadoEntrada = est; emp.puedeSalir = true; emp.puedeSolicitarSalida = true; emp.salidaDesde = '—'; }
+    return { ok: true, hora, nombre: emp.nombre, pendiente };
+  }
+  return (await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(datos) })).json();
+}
+
+function resultado(r, tipo) {
+  if (r.ok) toast(r.pendiente
+    ? `${r.nombre.split(' ')[0]}, tu solicitud de ${tipo} (${r.hora}) quedó pendiente de validar por el encargado.`
+    : `✓ ${r.nombre.split(' ')[0]}, ${tipo} registrada a las ${r.hora}`, 'ok');
+  else toast(r.error, 'bad');
+}
+
 async function marcar(id, btn, tipo) {
   if (enviando) return;
   enviando = true; btn.disabled = true; btn.textContent = 'Verificando ubicación…';
+  let solicitud = null;
   try {
-    let p;
-    try { p = await ubicacionActual(); }
-    catch (e) { toast(e.code === 1 ? 'Debes permitir el acceso a tu ubicación para marcar.' : 'No se pudo obtener tu ubicación. Intenta de nuevo.', 'bad'); return; }
+    let p = null, errGps = null;
+    try { p = await ubicacionActual(); } catch (e) { errGps = e; }
 
-    let r;
-    if (DEMO) {
-      const d = distancia(p.lat, p.lng, info.lat, info.lng);
-      const emp = info.empleados.find(e => e.id === id);
-      const hora = new Date().toLocaleTimeString('es-CO', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
-      if (d > info.radio) r = { ok: false, error: `Estás a ${Math.round(d)} m del restaurante.` };
-      else {
-        if (tipo === 'salida') emp.salida = hora; else { emp.entrada = hora; emp.puedeSalir = true; emp.salidaDesde = '—'; }
-        r = { ok: true, hora, nombre: emp.nombre };
-      }
+    if (!p) {
+      solicitud = errGps && errGps.code === 1
+        ? 'No diste permiso de ubicación. Puedes enviar una solicitud y el encargado la revisará.'
+        : 'No se pudo obtener tu ubicación. Puedes enviar una solicitud y el encargado la revisará.';
+    } else if (!dentroDe(p)) {
+      solicitud = `Estás a ${Math.round(distancia(p.lat, p.lng, info.lat, info.lng))} m del restaurante. ¿Se te olvidó fichar? Indica la hora real y el motivo.`;
     } else {
-      try {
-        r = await (await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ id, tipo, ...p }) })).json();
-      } catch { toast('No se pudo enviar el registro. Intenta de nuevo.', 'bad'); return; }
+      let r;
+      try { r = await enviar({ id, tipo, ...p }); }
+      catch { toast('No se pudo enviar el registro. Intenta de nuevo.', 'bad'); return; }
+      if (r.requiereSolicitud) solicitud = r.error;
+      else { resultado(r, tipo); if (!DEMO) await cargar(); }
     }
-    if (r.ok) toast(`✓ ${r.nombre.split(' ')[0]}, ${tipo} registrada a las ${r.hora}`, 'ok');
-    else toast(r.error, 'bad');
-    if (!DEMO) await cargar();
+    if (solicitud) abrirSolicitud(id, tipo, p, solicitud);
   } finally { enviando = false; render(); }
 }
+
+// ----- Solicitud (fuera de rango, sin GPS u otra hora) -----
+let pendienteDlg = null;
+function abrirSolicitud(id, tipo, p, texto) {
+  const emp = info.empleados.find(e => e.id === id);
+  pendienteDlg = { id, tipo, p };
+  $('dlgTit').textContent = `Solicitar ${tipo} · ${emp ? emp.nombre.split(' ')[0] : ''}`;
+  $('dlgTxt').textContent = texto;
+  $('dlgHora').value = horaActualHHMM();
+  $('dlgMotivo').value = '';
+  $('dlgEnviar').disabled = false; $('dlgEnviar').textContent = 'Enviar solicitud';
+  $('dlg').showModal();
+}
+$('dlgCancelar').addEventListener('click', () => $('dlg').close());
+$('frm').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  if (!pendienteDlg) return;
+  const motivo = $('dlgMotivo').value.trim();
+  const min = info.motivoMin || 5;
+  if (motivo.length < min) { toast(`Escribe un motivo (mínimo ${min} caracteres).`, 'bad'); return; }
+  const hora = $('dlgHora').value;
+  if (!hora) { toast('Indica la hora.', 'bad'); return; }
+  const { id, tipo } = pendienteDlg;
+  let p = pendienteDlg.p;
+  $('dlgEnviar').disabled = true; $('dlgEnviar').textContent = 'Enviando…';
+  if (!p) { try { p = await ubicacionActual(); } catch { p = null; } } // se intenta registrar dónde estaba
+  let r;
+  try {
+    r = await enviar({ id, tipo, hora, motivo, ...(p ? { lat: p.lat, lng: p.lng, accuracy: p.accuracy ?? p.acc } : {}) });
+  } catch { toast('No se pudo enviar la solicitud. Intenta de nuevo.', 'bad'); $('dlgEnviar').disabled = false; $('dlgEnviar').textContent = 'Enviar solicitud'; return; }
+  $('dlg').close();
+  pendienteDlg = null;
+  resultado(r, tipo);
+  if (!DEMO) await cargar(); else render();
+});
 
 cargar().then(iniciarGps);
 if (!DEMO) setInterval(cargar, 30000);
